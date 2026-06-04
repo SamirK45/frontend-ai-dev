@@ -12,6 +12,8 @@ import {
   initializeSocket,
   receiveMessage,
   sendMessage,
+  removeMessage,
+  disconnectSocket
 } from "../config/socket";
 import { UserContext } from "../context/user.context";
 import Markdown from "markdown-to-jsx";
@@ -102,7 +104,7 @@ const Project = () => {
       });
     }
 
-    receiveMessage("project-message", (data) => {
+    const handleProjectMessage = (data) => {
       setCurrentUser(data.sender);
 
       // Check if sender is the current user (handle both string and object sender)
@@ -134,7 +136,9 @@ const Project = () => {
 
         addNewMessage({ ...data, type: "incoming" });
       }
-    });
+    };
+
+    receiveMessage("project-message", handleProjectMessage);
 
     axios
       .get(`/projects/get-project/${location.state.project._id}`)
@@ -156,6 +160,11 @@ const Project = () => {
       });
 
     loadMessages();
+
+    return () => {
+      removeMessage("project-message", handleProjectMessage);
+      disconnectSocket();
+    };
   }, [project._id, user.email]);
 
   const loadMessages = async () => {
@@ -639,10 +648,16 @@ const Project = () => {
                 ? messageObject.sender.split("@")[0]
                 : messageObject.sender?.email?.split("@")[0] || "Unknown";
 
+            const senderEmail =
+              typeof messageObject.sender === "object"
+                ? messageObject.sender?.email
+                : messageObject.sender;
+            const isOutgoing = senderEmail === user.email && !isAi;
+
             return (
               <motion.div
                 key={index}
-                className={`proj-msg ${messageObject.type === "outgoing" ? "proj-msg-out" : "proj-msg-in"}`}
+                className={`proj-msg ${isOutgoing ? "proj-msg-out" : "proj-msg-in"}`}
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.25 }}
