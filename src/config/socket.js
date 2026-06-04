@@ -19,7 +19,17 @@ export const receiveMessage = (eventName, callback) => {
     socketInstance.on(eventName, callback)
 }
 
+export const removeMessage = (eventName, callback) => {
+    socketInstance.off(eventName, callback)
+}
 
 export const sendMessage = (eventName, data) => {
     socketInstance.emit(eventName, data)
+}
+
+export const disconnectSocket = () => {
+    if (socketInstance) {
+        socketInstance.disconnect();
+        socketInstance = null;
+    }
 }
