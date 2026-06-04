@@ -13,8 +13,9 @@ dist-ssr
 *.local
 .env
 
-package.json
-package-lock.json
+./frontend/.env
+./backend/.env
+
 
 # Editor directories and files
 .vscode/*
