@@ -1,5 +1,4 @@
 import React, {
-  createRef,
   useState,
   useContext,
   useEffect,
@@ -18,31 +17,38 @@ import {
 import { UserContext } from "../context/user.context";
 import Markdown from "markdown-to-jsx";
 import hljs from "highlight.js";
-import "highlight.js/styles/atom-one-dark.css";
+import "highlight.js/styles/github.css";
 import { getWebContainer } from "../config/webContainer";
 import {
+  ArrowLeft,
   Brain,
+  ExternalLink,
+  Eye,
   Users,
   UserPlus,
   X,
   Send,
-  Plus,
-  Sparkles,
-  Wrench,
+  ChevronDown,
+  ChevronUp,
   Play,
   FolderOpen,
   Code2,
   Globe,
   ChevronRight,
+  LoaderCircle,
   MessageSquare,
   Bot,
   FileCode2,
   Pencil,
   Zap,
   Save,
+  Square,
+  Terminal,
+  RefreshCw,
   FilePlus,
   Check,
   Trash2,
+  GripVertical,
 } from "lucide-react";
 
 import { ToastContainer, toast } from "react-toastify";
@@ -69,24 +75,33 @@ const Project = () => {
   const [showUserModal, setShowUserModal] = useState(false);
   const [selectedUsers, setSelectedUsers] = useState([]);
   const [users, setusers] = useState([]);
-  const [project, setproject] = useState(location.state.project);
+  const [project, setproject] = useState(location.state?.project || {});
   const [messages, setMessages] = useState("");
   const [chatMessages, setChatMessages] = useState([]);
   const { user } = useContext(UserContext);
-  const [fileTree, setfileTree] = useState(
-    location.state.project.fileTree || {},
-  );
+  const [fileTree, setfileTree] = useState(location.state?.project?.fileTree || {});
 
   const [openFiles, setopenFiles] = useState([]);
   const [currentFile, setcurrentFile] = useState(null);
   const [webContainer, setwebContainer] = useState(null);
   const [iframeUrl, setiframeUrl] = useState(null);
   const [runProcess, setrunProcess] = useState(null);
+  const [isRunning, setIsRunning] = useState(false);
+  const [isStarting, setIsStarting] = useState(false);
+  const [runtimePanel, setRuntimePanel] = useState("preview");
+  const [runtimeOutput, setRuntimeOutput] = useState("");
+  const runtimePanelRef = useRef(null);
+  const editorWorkspaceRef = useRef(null);
+  const runtimeOutputRef = useRef(null);
+  const shouldFollowRuntimeOutput = useRef(true);
+  const terminalDragRef = useRef(null);
+  const [terminalPosition, setTerminalPosition] = useState({ x: 0, y: 0 });
+  const [previewVersion, setPreviewVersion] = useState(0);
   const [showMentions, setShowMentions] = useState(false);
   const [mentionFilter, setMentionFilter] = useState("");
   const [cursorPosition, setCursorPosition] = useState(0);
   const [activeTab, setActiveTab] = useState("prompt");
-  const messageBox = createRef();
+  const messageBox = useRef(null);
   const textareaRef = useRef(null);
 
   const [currentUser, setCurrentUser] = useState(null);
@@ -95,12 +110,28 @@ const Project = () => {
   const [showNewFileInput, setShowNewFileInput] = useState(false);
 
   useEffect(() => {
+    if (!project._id) {
+      navigate("/home", { replace: true });
+      return;
+    }
+
     initializeSocket(project._id);
 
     if (!webContainer) {
       getWebContainer().then((container) => {
+        if (!container) {
+          throw new Error("WebContainer could not be started.");
+        }
         setwebContainer(container);
-        console.log("Container started...");
+        container.on("server-ready", (port, url) => {
+          console.log(`Server is ready at ${url}:${port}`);
+          setiframeUrl(url);
+          setRuntimePanel("preview");
+          setIsRunning(true);
+        });
+      }).catch((error) => {
+        console.error("Could not start WebContainer:", error);
+        toast.error("The browser code environment could not be started.");
       });
     }
 
@@ -141,7 +172,7 @@ const Project = () => {
     receiveMessage("project-message", handleProjectMessage);
 
     axios
-      .get(`/projects/get-project/${location.state.project._id}`)
+      .get(`/projects/get-project/${project._id}`)
       .then((res) => {
         setproject(res.data.project);
         setfileTree(res.data.project.fileTree);
@@ -165,7 +196,30 @@ const Project = () => {
       removeMessage("project-message", handleProjectMessage);
       disconnectSocket();
     };
-  }, [project._id, user.email]);
+  }, [project._id, user.email, navigate]);
+
+  useEffect(() => {
+    if (location.state?.notice) {
+      toast.warning(location.state.notice);
+    }
+  }, [location.state?.notice]);
+
+  useEffect(() => {
+    const messageContainer = messageBox.current;
+    if (messageContainer) {
+      messageContainer.scrollTo({
+        top: messageContainer.scrollHeight,
+        behavior: "smooth",
+      });
+    }
+  }, [chatMessages]);
+
+  useEffect(() => {
+    const output = runtimeOutputRef.current;
+    if (output && shouldFollowRuntimeOutput.current) {
+      output.scrollTop = output.scrollHeight;
+    }
+  }, [runtimeOutput]);
 
   const loadMessages = async () => {
     try {
@@ -212,7 +266,6 @@ const Project = () => {
 
   const addNewMessage = (messageObject) => {
     setChatMessages((prev) => [...prev, messageObject]);
-    setTimeout(scrollToBottom, 0);
   };
 
   async function send() {
@@ -236,12 +289,6 @@ const Project = () => {
       setMessages("");
     } catch (error) {
       console.error("Error sending message:", error);
-    }
-  }
-
-  function scrollToBottom() {
-    if (messageBox.current) {
-      messageBox.current.scrollTop = messageBox.current.scrollHeight;
     }
   }
 
@@ -294,6 +341,172 @@ const Project = () => {
         console.log(err);
       });
   }
+
+  const stopProject = () => {
+    if (runProcess) {
+      runProcess.kill();
+      setrunProcess(null);
+    }
+    setIsStarting(false);
+    setIsRunning(false);
+  };
+
+  const appendRuntimeOutput = (value) => {
+    setRuntimeOutput((current) => `${current}${value}`);
+  };
+
+  const scrollRuntimeOutput = (direction) => {
+    const output = runtimeOutputRef.current;
+    if (!output) return;
+
+    shouldFollowRuntimeOutput.current = direction === "bottom";
+    output.scrollTo({
+      top: direction === "top" ? 0 : output.scrollHeight,
+      behavior: "smooth",
+    });
+  };
+
+  const placeTerminalAt = (left, top) => {
+    const workspace = editorWorkspaceRef.current?.getBoundingClientRect();
+    const terminal = runtimePanelRef.current?.getBoundingClientRect();
+    if (!workspace || !terminal) return;
+
+    const minLeft = workspace.left + 8;
+    const minTop = workspace.top + 8;
+    const boundedLeft = Math.min(
+      Math.max(left, minLeft),
+      Math.max(minLeft, workspace.right - terminal.width - 8),
+    );
+    const boundedTop = Math.min(
+      Math.max(top, minTop),
+      Math.max(minTop, workspace.bottom - terminal.height - 8),
+    );
+    const baseLeft = workspace.right - 16 - terminal.width;
+    const baseTop = workspace.top + (workspace.height - terminal.height) / 2;
+
+    setTerminalPosition({
+      x: boundedLeft - baseLeft,
+      y: boundedTop - baseTop,
+    });
+  };
+
+  const startTerminalDrag = (event) => {
+    if (event.button !== 0) return;
+
+    const terminal = runtimePanelRef.current?.getBoundingClientRect();
+    if (!terminal) return;
+
+    terminalDragRef.current = {
+      pointerX: event.clientX,
+      pointerY: event.clientY,
+      left: terminal.left,
+      top: terminal.top,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const moveTerminalDrag = (event) => {
+    if (!terminalDragRef.current) return;
+
+    placeTerminalAt(
+      terminalDragRef.current.left + event.clientX - terminalDragRef.current.pointerX,
+      terminalDragRef.current.top + event.clientY - terminalDragRef.current.pointerY,
+    );
+  };
+
+  const stopTerminalDrag = (event) => {
+    terminalDragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const handleTerminalDragKeyDown = (event) => {
+    const movement = {
+      ArrowDown: [0, 20],
+      ArrowLeft: [-20, 0],
+      ArrowRight: [20, 0],
+      ArrowUp: [0, -20],
+    }[event.key];
+    if (!movement) return;
+
+    event.preventDefault();
+    const terminal = runtimePanelRef.current?.getBoundingClientRect();
+    if (terminal) {
+      placeTerminalAt(terminal.left + movement[0], terminal.top + movement[1]);
+    }
+  };
+
+  const pipeProcessOutput = (process) => {
+    process.output
+      .pipeTo(
+        new WritableStream({
+          write(value) {
+            appendRuntimeOutput(value);
+          },
+        }),
+      )
+      .catch((error) => {
+        console.error("Could not read WebContainer output:", error);
+        toast.error("Could not read output from the running process.");
+      });
+  };
+
+  const runProject = async () => {
+    if (!webContainer) {
+      toast.error("The browser code environment is still starting. Try again shortly.");
+      return;
+    }
+
+    setIsStarting(true);
+    setIsRunning(false);
+    setRuntimePanel("terminal");
+    setRuntimeOutput("");
+    setiframeUrl(null);
+    shouldFollowRuntimeOutput.current = true;
+    runtimePanelRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "end",
+    });
+
+    try {
+      if (runProcess) runProcess.kill();
+      setrunProcess(null);
+
+      await webContainer.mount(fileTree);
+
+      const installProcess = await webContainer.spawn("npm", ["install"]);
+      pipeProcessOutput(installProcess);
+      const installExitCode = await installProcess.exit;
+      if (installExitCode !== 0) {
+        throw new Error(`Dependency installation failed with exit code ${installExitCode}.`);
+      }
+
+      const process = await webContainer.spawn("npm", ["start"]);
+      setrunProcess(process);
+      setIsStarting(false);
+      setIsRunning(true);
+      pipeProcessOutput(process);
+      process.exit.then((exitCode) => {
+        if (exitCode !== 0) {
+          appendRuntimeOutput(`\nProcess exited with code ${exitCode}.\n`);
+        }
+        setrunProcess((current) => (current === process ? null : current));
+        setIsRunning(false);
+      }).catch((error) => {
+        console.error("Could not read the process exit status:", error);
+        toast.error("Could not determine whether the application stopped cleanly.");
+        setrunProcess((current) => (current === process ? null : current));
+        setIsRunning(false);
+      });
+    } catch (error) {
+      console.error("Could not run project:", error);
+      appendRuntimeOutput(`\n${error.message || "Project could not be started."}\n`);
+      toast.error(error.message || "Project could not be started.");
+      setIsStarting(false);
+      setIsRunning(false);
+    }
+  };
 
   const getFilteredMentions = () => {
     const allMentions = [
@@ -560,6 +773,30 @@ const Project = () => {
 
   return (
     <main className="proj-main">
+      <header className="proj-workspace-header">
+        <button className="proj-back-button" onClick={() => navigate("/home")} title="Back to projects">
+          <ArrowLeft size={16} />
+          <span>Projects</span>
+        </button>
+        <span className="proj-header-divider" />
+        <div className="proj-workspace-title">
+          <strong>{project.name || "Project workspace"}</strong>
+          <span>{fileCount} files</span>
+        </div>
+        <div className="proj-workspace-actions">
+          <div className="proj-header-members" aria-label={`${project.users?.length || 0} workspace members`}>
+            {(project.users || []).slice(0, 3).map((member, index) => (
+              <span key={member._id || member.email || index} title={member.email || "Workspace member"}>
+                {(member.email || "?").charAt(0).toUpperCase()}
+              </span>
+            ))}
+          </div>
+          <button className="proj-share-button" onClick={() => setShowUserModal(true)}>
+            <UserPlus size={15} /> <span>Share</span>
+          </button>
+        </div>
+      </header>
+
       {/* Ambient background effects */}
       <div className="proj-bg-orb proj-bg-orb-1" />
       <div className="proj-bg-orb proj-bg-orb-2" />
@@ -744,22 +981,11 @@ const Project = () => {
               value={messages}
               onChange={handleTextareaChange}
               onKeyDown={handleKeyDown}
-              placeholder="Describe what you want to change..."
+              placeholder={activeTab === "edit" ? "Describe a code change and mention @ai…" : "Ask a question or mention @ai…"}
               rows={1}
             />
             <div className="proj-input-actions">
-              <div className="proj-input-left">
-                <button className="proj-input-btn" title="Attach">
-                  <Plus size={15} />
-                </button>
-                <button className="proj-input-btn" title="AI Assist">
-                  <Sparkles size={15} />
-                </button>
-                <button className="proj-builder-tag">
-                  <Wrench size={12} />
-                  <span>Builder</span>
-                </button>
-              </div>
+              <span className="proj-input-hint">Mention @ai to get help from the project assistant</span>
               <motion.button
                 className="proj-send-btn"
                 onClick={() => {
@@ -932,6 +1158,10 @@ const Project = () => {
           </div>
         </div>
 
+        <div
+          ref={editorWorkspaceRef}
+          className={`proj-editor-workspace${runtimePanel === "terminal" ? " proj-terminal-open" : ""}`}
+        >
         {/* Code Editor Container */}
         <div className="proj-editor-container">
           {/* File Tabs Bar */}
@@ -969,59 +1199,14 @@ const Project = () => {
                 <span>Save</span>
               </motion.button>
               <motion.button
-                onClick={async () => {
-                  if (!webContainer) {
-                    console.error(
-                      "WebContainer is not ready yet. It may have failed to boot — ensure COOP/COEP headers are configured.",
-                    );
-                    alert(
-                      "WebContainer is still loading. Please wait a moment and try again.",
-                    );
-                    return;
-                  }
-
-                  await webContainer.spawn("npx", ["kill-port", "3000"]);
-                  await webContainer.mount(fileTree);
-                  const installProcess = await webContainer.spawn("npm", [
-                    "install",
-                  ]);
-                  installProcess.output.pipeTo(
-                    new WritableStream({
-                      write(data) {
-                        console.log(data);
-                      },
-                    }),
-                  );
-
-                  if (runProcess) {
-                    runProcess.kill();
-                  }
-
-                  let tempRunProcess = await webContainer.spawn("npm", [
-                    "start",
-                  ]);
-
-                  tempRunProcess.output.pipeTo(
-                    new WritableStream({
-                      write(data) {
-                        console.log(data);
-                      },
-                    }),
-                  );
-
-                  setrunProcess(tempRunProcess);
-
-                  webContainer.on("server-ready", (port, url) => {
-                    console.log(`Server is ready at ${url}:${port}`);
-                    setiframeUrl(url);
-                  });
-                }}
+                onClick={runProject}
                 className="proj-run-btn"
+                disabled={isStarting || isRunning}
                 whileHover={{ scale: 1.04 }}
                 whileTap={{ scale: 0.96 }}
               >
-                <Play size={14} fill="currentColor" />
-                <span>Run</span>
+                {isStarting ? <LoaderCircle size={14} /> : <Play size={14} fill="currentColor" />}
+                <span>{isStarting ? "Starting…" : "Run"}</span>
               </motion.button>
             </div>
           </div>
@@ -1079,20 +1264,137 @@ const Project = () => {
           </div>
         </div>
 
-        {/* Output / Preview Panel */}
-        {iframeUrl && webContainer && (
-          <div className="proj-preview-panel">
-            <div className="proj-preview-header">
-              <Globe size={14} />
-              <input
-                type="text"
-                onChange={(e) => setiframeUrl(e.target.value)}
-                value={iframeUrl}
+        <section
+          ref={runtimePanelRef}
+          className={`proj-bottom-panel${runtimePanel === "terminal" ? " proj-terminal-overlay" : ""}`}
+          style={
+            runtimePanel === "terminal"
+              ? {
+                  transform: `translate(${terminalPosition.x}px, calc(-50% + ${terminalPosition.y}px))`,
+                }
+              : undefined
+          }
+          aria-label="Runtime panel"
+        >
+          <div className="proj-bottom-toolbar">
+            <div className="proj-bottom-tabs">
+              <button
+                className={runtimePanel === "preview" ? "proj-bottom-tab-active" : ""}
+                onClick={() => setRuntimePanel("preview")}
+              >
+                <Eye size={14} /> Preview
+              </button>
+              <button
+                className={runtimePanel === "terminal" ? "proj-bottom-tab-active" : ""}
+                onClick={() => setRuntimePanel("terminal")}
+              >
+                <Terminal size={14} /> Terminal
+              </button>
+            </div>
+            {runtimePanel === "terminal" && (
+              <button
+                type="button"
+                className="proj-terminal-drag-handle"
+                onPointerDown={startTerminalDrag}
+                onPointerMove={moveTerminalDrag}
+                onPointerUp={stopTerminalDrag}
+                onPointerCancel={stopTerminalDrag}
+                onKeyDown={handleTerminalDragKeyDown}
+                title="Drag to move terminal; use arrow keys when focused"
+                aria-label="Move terminal window"
+              >
+                <GripVertical size={14} />
+              </button>
+            )}
+            <div className="proj-bottom-actions">
+              {runtimePanel === "terminal" && (
+                <>
+                  <button
+                    className="proj-terminal-scroll-button"
+                    onClick={() => scrollRuntimeOutput("top")}
+                    disabled={!runtimeOutput}
+                    title="Scroll terminal to top"
+                    aria-label="Scroll terminal to top"
+                  >
+                    <ChevronUp size={14} />
+                  </button>
+                  <button
+                    className="proj-terminal-scroll-button"
+                    onClick={() => scrollRuntimeOutput("bottom")}
+                    disabled={!runtimeOutput}
+                    title="Scroll terminal to bottom"
+                    aria-label="Scroll terminal to bottom"
+                  >
+                    <ChevronDown size={14} />
+                  </button>
+                  <button
+                    onClick={() => setRuntimePanel("preview")}
+                    title="Close terminal overlay"
+                    aria-label="Close terminal overlay"
+                  >
+                    <X size={14} />
+                  </button>
+                </>
+              )}
+              <button
+                onClick={() => setPreviewVersion((version) => version + 1)}
+                disabled={!iframeUrl}
+                title="Refresh preview"
+                aria-label="Refresh preview"
+              >
+                <RefreshCw size={14} />
+              </button>
+              <a
+                href={iframeUrl || undefined}
+                target="_blank"
+                rel="noreferrer"
+                aria-disabled={!iframeUrl}
+                className={!iframeUrl ? "proj-bottom-action-disabled" : ""}
+                title="Open preview in a new tab"
+              >
+                <ExternalLink size={14} />
+              </a>
+              <button onClick={stopProject} disabled={!runProcess} title="Stop application">
+                <Square size={13} /> Stop
+              </button>
+            </div>
+          </div>
+          {runtimePanel === "terminal" ? (
+            <pre
+              ref={runtimeOutputRef}
+              className="proj-runtime-output"
+              tabIndex={0}
+              aria-label="Terminal output"
+              onScroll={(event) => {
+                const output = event.currentTarget;
+                shouldFollowRuntimeOutput.current =
+                  output.scrollHeight - output.scrollTop - output.clientHeight < 16;
+              }}
+              aria-live="polite"
+            >
+              {runtimeOutput || (isStarting ? "Installing dependencies…" : "Run the project to see terminal output.")}
+            </pre>
+          ) : iframeUrl && webContainer ? (
+            <div className="proj-preview-frame">
+              <div className="proj-preview-address">
+                <Globe size={13} />
+                <span>{iframeUrl}</span>
+              </div>
+              <iframe
+                key={`${iframeUrl}-${previewVersion}`}
+                title={`${project.name || "Project"} live preview`}
+                src={iframeUrl}
+                className="proj-preview-iframe"
               />
             </div>
-            <iframe src={iframeUrl} className="proj-preview-iframe" />
-          </div>
-        )}
+          ) : (
+            <div className="proj-preview-empty">
+              <Globe size={18} />
+              <span>{isStarting ? "Starting your application…" : "Run your project to see a live preview."}</span>
+            </div>
+          )}
+        </section>
+        </div>
       </section>
 
       {/* ========== User Select Modal ========== */}
@@ -1206,14 +1508,14 @@ const Project = () => {
         newestOnTop
         closeOnClick
         pauseOnHover
-        theme="dark"
+        theme="light"
         toastStyle={{
-          background: "rgba(18, 19, 38, 0.95)",
-          backdropFilter: "blur(20px)",
-          border: "1px solid rgba(124, 92, 252, 0.15)",
-          borderRadius: "12px",
-          fontFamily: "var(--font-sans)",
-          fontSize: "13px",
+          background: "#ffffff",
+          border: "1px solid #e2e7ed",
+          borderRadius: "8px",
+          color: "#354357",
+          fontFamily: "Inter, Segoe UI, sans-serif",
+          fontSize: "12px",
         }}
       />
     </main>

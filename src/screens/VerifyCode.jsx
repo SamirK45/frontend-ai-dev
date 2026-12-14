@@ -1,10 +1,11 @@
-import React, { useState, useContext, useEffect, useRef, useCallback } from "react";
+import { useState, useContext, useEffect, useRef, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import axios from "../config/axios.js";
 import { emailContext } from "../context/email.context";
+import { UserContext } from "../context/user.context";
 import {
-  Brain, ArrowRight, Sparkles, ShieldCheck, MailCheck, RefreshCw,
+  Brain, ArrowRight, ShieldCheck, MailCheck, RefreshCw,
 } from "lucide-react";
 
 const OTP_LENGTH = 6;
@@ -16,12 +17,14 @@ const VerifyCode = () => {
   const [success, setSuccess] = useState(false);
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [isResending, setIsResending] = useState(false);
   const [focusedIdx, setFocusedIdx] = useState(-1);
 
   const inputRefs = useRef([]);
   const canvasRef = useRef(null);
   const navigate = useNavigate();
   const { email } = useContext(emailContext);
+  const { setUser } = useContext(UserContext);
 
   // ─── Particle system ─────────────────────────────────────────
   useEffect(() => {
@@ -195,8 +198,16 @@ const VerifyCode = () => {
       });
 
       if (response.status === 200) {
+        const { token, user } = response.data;
+        if (!token || !user) {
+          setError("Email was verified, but your session could not be started. Please sign in.");
+          return;
+        }
+
+        localStorage.setItem("token", token);
+        setUser(user);
         setSuccess(true);
-        setTimeout(() => navigate("/login"), 1500);
+        setTimeout(() => navigate("/home", { replace: true }), 1500);
       } else {
         setError("Verification failed. Please try again.");
       }
@@ -216,13 +227,21 @@ const VerifyCode = () => {
 
   // ─── Resend ──────────────────────────────────────────────────
   const handleResend = async () => {
-    if (resendCooldown > 0 || !email) return;
-    setResendCooldown(60);
+    if (resendCooldown > 0 || isResending || !email) return;
     setError("");
-    setOtp(Array(OTP_LENGTH).fill(""));
-    inputRefs.current[0]?.focus();
-    // You can add an actual resend API call here
-    // try { await axios.post("/users/resend-otp", { email }); } catch {}
+    setIsResending(true);
+    try {
+      await axios.post("/users/resend-otp", { email });
+      setResendCooldown(60);
+      setOtp(Array(OTP_LENGTH).fill(""));
+      inputRefs.current[0]?.focus();
+    } catch (err) {
+      console.error("Could not resend verification code:", err);
+      const message = err.response?.data?.message || "Could not resend the code. Please try again.";
+      setError(message);
+    } finally {
+      setIsResending(false);
+    }
   };
 
   // ─── 3D floating shapes ──────────────────────────────────────
@@ -328,7 +347,7 @@ const VerifyCode = () => {
                   </div>
                   <h2 className="auth-title">Verified!</h2>
                   <p className="auth-subtitle">
-                    Your email has been verified successfully. Redirecting to login...
+                    Your email has been verified successfully. Redirecting to your projects...
                   </p>
                   <div className="auth-spinner" style={{ margin: "20px auto 0" }} />
                 </motion.div>
@@ -433,8 +452,10 @@ const VerifyCode = () => {
                     transition={{ delay: 0.8 }}
                   >
                     <p className="auth-footer-text" style={{ marginTop: "20px" }}>
-                      Didn't receive the code?{" "}
-                      {resendCooldown > 0 ? (
+                      Didn&apos;t receive the code?{" "}
+                      {isResending ? (
+                        <span style={{ color: "#6b6c85" }}>Sending…</span>
+                      ) : resendCooldown > 0 ? (
                         <span style={{ color: "#6b6c85" }}>
                           Resend in {resendCooldown}s
                         </span>
@@ -443,6 +464,7 @@ const VerifyCode = () => {
                           type="button"
                           className="verify-resend-btn"
                           onClick={handleResend}
+                          disabled={isResending}
                         >
                           <RefreshCw size={13} />
                           Resend Code
