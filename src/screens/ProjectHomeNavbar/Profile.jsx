@@ -1,29 +1,31 @@
-import React, { useContext } from "react";
+import { Link } from "react-router-dom";
+import { ArrowLeft, ArrowUpRight, UserRound } from "lucide-react";
+import { useContext } from "react";
 import { UserContext } from "../../context/user.context";
 
 const Profile = () => {
   const { user } = useContext(UserContext);
+  const displayName = user?.name || user?.email?.split("@")[0] || "Developer";
 
   return (
-    <div className="min-h-screen bg-gray-50 py-8">
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="bg-white shadow rounded-lg p-6">
-          <div className="flex items-center space-x-4">
-            <div className="w-16 h-16 bg-blue-500 rounded-full flex items-center justify-center">
-              <span className="text-2xl text-white">
-                {user?.email?.charAt(0).toUpperCase()}
-              </span>
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold text-gray-900">
-                {user?.email?.split("@")[0]}
-              </h1>
-              <p className="text-gray-500">{user?.email}</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+    <main className="profile-shell">
+      <header className="settings-topbar">
+        <Link to="/home" className="settings-back-link"><ArrowLeft size={16} /> Back to projects</Link>
+        <span>Profile</span>
+      </header>
+      <section className="profile-card">
+        <div className="profile-avatar"><UserRound size={28} /></div>
+        <p className="profile-eyebrow">YOUR ACCOUNT</p>
+        <h1>{displayName}</h1>
+        <p className="profile-email">{user?.email}</p>
+        <span className={`profile-verification ${user?.isVerified ? "profile-verified" : ""}`}>
+          {user?.isVerified ? "Email verified" : "Email not verified"}
+        </span>
+        <Link to="/profile-settings" className="profile-settings-link">
+          Manage account settings <ArrowUpRight size={15} />
+        </Link>
+      </section>
+    </main>
   );
 };
 

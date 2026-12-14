@@ -1,13 +1,12 @@
-import React from "react";
 import { Route, Routes, BrowserRouter } from "react-router-dom";
 import Login from "../screens/Login";
 import Register from "../screens/Register";
-import Home from "../screens/Home";
+import Dashboard from "../screens/Dashboard";
 import Project from "../screens/Project";
 import UserAuth from "../auth/UserAuth";
 import VerifyCode from "../screens/VerifyCode";
-import { EmailProvider } from "../context/email.context";
 import Landing from "../screens/Landing";
+import ForgotPassword from "../screens/ForgotPassword";
 import Settings from "../screens/ProjectHomeNavbar/settings";
 import Profile from "../screens/ProjectHomeNavbar/Profile";
 const AppRoutes = () => {
@@ -19,7 +18,7 @@ const AppRoutes = () => {
           path="/home"
           element={
             <UserAuth>
-              <Home />
+              <Dashboard />
             </UserAuth>
           }
         />
@@ -34,8 +33,23 @@ const AppRoutes = () => {
           }
         />
         <Route path="/verify-email" element={<VerifyCode />} />
-        <Route path="/profile-settings" element={<Settings />} />
-        <Route path="/profile" element={<Profile />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route
+          path="/profile-settings"
+          element={
+            <UserAuth>
+              <Settings />
+            </UserAuth>
+          }
+        />
+        <Route
+          path="/profile"
+          element={
+            <UserAuth>
+              <Profile />
+            </UserAuth>
+          }
+        />
       </Routes>
     </BrowserRouter>
   );
